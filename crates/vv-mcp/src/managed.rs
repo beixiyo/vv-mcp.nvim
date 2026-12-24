@@ -273,7 +273,7 @@ fn workspace_candidates(
         check()?;
         let entry = entry.map_err(|error| error.to_string())?;
         if entry.file_type().is_some_and(|kind| kind.is_file()) {
-            files.push(entry.path().to_string_lossy().into_owned());
+            files.push(uri::editor_path(entry.path()));
             if files.len() >= MAX_WORKSPACE_BOOTSTRAP_FILES {
                 break;
             }
@@ -345,7 +345,7 @@ fn spawn(root: &Path, file: &Path, pool: &ManagedPool) -> Result<ManagedProcess,
     command.arg("--headless").arg("--listen").arg(&socket);
     // 目录仅作为路由和扫描范围，不把它交给 netrw 或其他目录浏览插件
     if file.is_file() {
-        command.arg(file);
+        command.arg(uri::editor_path(file));
     }
 
     // 不继承短命 broker 的管道和进程组，避免等待 EOF 或取消时误杀保活实例
@@ -451,7 +451,7 @@ mod tests {
         assert_eq!(project_root(&root.join("src")).unwrap(), root);
         assert_eq!(
             workspace_candidates(&root, Instant::now() + Duration::from_secs(5), || false).unwrap(),
-            vec![root.join("src/main.ts").to_string_lossy().into_owned()]
+            vec![uri::editor_path(&root.join("src/main.ts"))]
         );
         fs::remove_dir_all(root).unwrap();
     }

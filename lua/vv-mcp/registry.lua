@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 local Fs = require('vv-utils.fs')
 
 local M = {}
@@ -26,7 +27,7 @@ end
 ---@param pid integer
 ---@return string
 function M.path(config, pid)
-  return vim.fs.joinpath(M.dir(config), tostring(pid) .. '.json')
+  return Path.join(M.dir(config), tostring(pid) .. '.json')
 end
 
 return M

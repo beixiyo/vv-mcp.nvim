@@ -1,4 +1,5 @@
 ---受管 Neovim 自主管理保活；生命周期不再依附某一个 CLI/MCP broker
+local Path = require('vv-utils.path')
 local Fs = require('vv-utils.fs')
 local Instance = require('vv-mcp.instance')
 local Registry = require('vv-mcp.registry')
@@ -24,8 +25,7 @@ end
 
 -- 路由根会随 :cd 改变，projectId 只标识最初身份，不能作为接管依据
 local function normalized_root(path)
-  local normalized = vim.fs.normalize(vim.uv.fs_realpath(path) or path):gsub('/+$', '')
-  return vim.fn.has('win32') == 1 and normalized:lower() or normalized
+  return Path.norm(vim.uv.fs_realpath(path) or path)
 end
 
 local function covers_project(instance, current)
@@ -33,7 +33,7 @@ local function covers_project(instance, current)
   for _, root in ipairs(instance.roots) do
     if type(root) == 'string' and root ~= '' then
       root = normalized_root(root)
-      if current.root == root or current.root:sub(1, #root + 1) == root .. '/' then
+      if Path.relative(root, current.root) then
         return true
       end
     end
@@ -47,7 +47,7 @@ local function interactive_candidates(current)
   if not vim.uv.fs_stat(directory) then return candidates end
   for name, kind in vim.fs.dir(directory) do
     if kind == 'file' and name:match('%.json$') then
-      local ok, instance = pcall(Fs.load_json, vim.fs.joinpath(directory, name))
+      local ok, instance = pcall(Fs.load_json, Path.join(directory, name))
       if ok and type(instance) == 'table' and instance.kind == 'interactive' and covers_project(instance, current)
           and type(instance.pid) == 'number' and type(instance.socket) == 'string'
           and instance.socket ~= '' and vim.uv.kill(instance.pid, 0) then

@@ -1,14 +1,47 @@
 //! 将 CLI/MCP 接收的本地路径或 file URI 转换为原生路径
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// 文件系统继续使用 canonicalize 原值；只在传给编辑器或路由比较时移除 Win32 扩展前缀
+pub fn editor_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if !cfg!(windows)
+        && !raw.starts_with(r"\\")
+        && !raw.starts_with("//")
+        && raw.as_bytes().get(1) != Some(&b':')
+    {
+        return raw.into_owned();
+    }
+    let value = raw.replace('\\', "/");
+    if let Some(rest) = value.strip_prefix("//?/") {
+        if rest
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("UNC/"))
+        {
+            return format!("//{}", &rest[4..]);
+        }
+        if rest.as_bytes().get(1..3) == Some(b":/") {
+            return rest.to_owned();
+        }
+    }
+    value
+}
 
 pub fn native_path(input: &str) -> Result<PathBuf, String> {
-    let Some(encoded) = input.strip_prefix("file://") else {
+    if !input
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+    {
         return Ok(PathBuf::from(input));
-    };
-    let encoded = if let Some(path) = encoded.strip_prefix("localhost") {
-        path
-    } else if encoded.starts_with('/') || encoded.as_bytes().get(1) == Some(&b':') {
+    }
+    let rest = input[5..].split(['?', '#']).next().unwrap_or_default();
+    let encoded = rest.strip_prefix("//").unwrap_or(rest);
+    let encoded = if encoded
+        .get(..10)
+        .is_some_and(|name| name.eq_ignore_ascii_case("localhost/"))
+    {
+        &encoded[9..]
+    } else if encoded.starts_with('/') || encoded.as_bytes().get(1..3) == Some(b":/") {
         encoded
     } else {
         return Err(format!("remote file URI is not supported: {input}"));
@@ -59,6 +92,11 @@ mod tests {
             native_path("file:///tmp/my%20project/main.ts").unwrap(),
             PathBuf::from("/tmp/my project/main.ts")
         );
+        assert_eq!(
+            native_path("FILE://LOCALHOST/tmp/a%23b?query#fragment").unwrap(),
+            PathBuf::from("/tmp/a#b")
+        );
         assert!(native_path("file://server/share/main.ts").is_err());
+        assert!(native_path("file://localhost.example/share/main.ts").is_err());
     }
 }

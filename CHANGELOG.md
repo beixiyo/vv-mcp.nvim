@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.3 - 2026-12-25
+
+### Changed
+
+- **跨平台路径与实例路由**：Rust 端统一经 `editor_path` 移除 Win32 `//?/` 扩展前缀并兼容 `NVIM_APPNAME` 与 Windows `-data` 状态目录
+
+### Fixed
+
+- URI 与前缀匹配
+
 ## 0.4.2 - 2026-11-28
 
 ### Changed

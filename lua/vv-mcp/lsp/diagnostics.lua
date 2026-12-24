@@ -1,4 +1,5 @@
 ---读取 Neovim 已发布的实时诊断，并按文件或工作区范围过滤
+local Path = require('vv-utils.path')
 local Normalize = require('vv-mcp.lsp.normalize')
 
 local M = {}
@@ -10,16 +11,10 @@ local severity_names = {
   [vim.diagnostic.severity.HINT] = 'hint',
 }
 
-local function is_under(root, path)
-  if path == root then return true end
-  local prefix = root:sub(-1) == '/' and root or root .. '/'
-  return path:sub(1, #prefix) == prefix
-end
-
 local function compact(diagnostic)
   local path = vim.api.nvim_buf_get_name(diagnostic.bufnr)
   return {
-    path = Normalize.wire_path(vim.fs.normalize(path)),
+    path = Path.norm(path),
     range = {
       start = { line = diagnostic.lnum + 1, character = diagnostic.col + 1 },
       ['end'] = {
@@ -61,7 +56,7 @@ function M.request(context, operation)
         return result
       end)
       or nil
-  local root = Normalize.wire_path(vim.fn.resolve(context.path))
+  local root = Path.norm(vim.uv.fs_realpath(context.path) or context.path)
   for _, diagnostic in ipairs(diagnostics) do
     local item = compact(diagnostic)
     local severity_matches = not allowed_severities
@@ -71,7 +66,7 @@ function M.request(context, operation)
     local code_matches = not allowed_codes
       or (diagnostic.code ~= nil and allowed_codes[tostring(diagnostic.code):lower()])
     if severity_matches and source_matches and code_matches
-        and item.path ~= '' and (operation.scope == 'document' or is_under(root, item.path)) then
+        and item.path ~= '' and (operation.scope == 'document' or Path.relative(root, item.path)) then
       items[#items + 1] = item
     end
   end

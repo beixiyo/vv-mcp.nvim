@@ -17,7 +17,7 @@ pub struct Registry {
 
 impl Registry {
     pub fn new(dir: Option<PathBuf>) -> Result<Self> {
-        let dir = match dir {
+        let dir = match dir.filter(|path| !path.as_os_str().is_empty()) {
             Some(dir) => dir,
             None => default_registry_dir()?,
         };
@@ -89,18 +89,37 @@ fn sort_instances(instances: &mut [Instance]) {
 }
 
 fn default_registry_dir() -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("XDG_STATE_HOME") {
-        return Ok(PathBuf::from(path).join("nvim/vv-mcp/instances"));
-    }
+    registry_dir(cfg!(windows), |name| std::env::var_os(name))
+}
 
-    if cfg!(windows) {
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
-            .context("VV_MCP_REGISTRY or LOCALAPPDATA is required")?;
-        return Ok(PathBuf::from(local_app_data).join("nvim-data/vv-mcp/instances"));
+// 与 Neovim stdpath('state') 一致，Windows 的 -data 后缀也适用于自定义 XDG_STATE_HOME
+fn registry_dir(
+    windows: bool,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<PathBuf> {
+    let get = |name| env(name).filter(|value| !value.is_empty());
+    let base = if let Some(state) = get("XDG_STATE_HOME") {
+        PathBuf::from(state)
+    } else if windows {
+        get("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| get("USERPROFILE").map(|home| PathBuf::from(home).join("AppData/Local")))
+            .context("VV_MCP_REGISTRY or LOCALAPPDATA is required")?
+    } else {
+        PathBuf::from(get("HOME").context("VV_MCP_REGISTRY or HOME is required")?)
+            .join(".local/state")
+    };
+    let mut app = get("NVIM_APPNAME").unwrap_or_else(|| "nvim".into());
+    if !Path::new(&app)
+        .components()
+        .all(|item| matches!(item, std::path::Component::Normal(_)))
+    {
+        anyhow::bail!("NVIM_APPNAME must be a relative application name");
     }
-
-    let home = std::env::var_os("HOME").context("VV_MCP_REGISTRY or HOME is required")?;
-    Ok(PathBuf::from(home).join(".local/state/nvim/vv-mcp/instances"))
+    if windows {
+        app.push("-data");
+    }
+    Ok(base.join(app).join("vv-mcp/instances"))
 }
 
 #[cfg(test)]
@@ -111,6 +130,25 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn matches_nvim_state_directory() {
+        let custom = registry_dir(true, |key| match key {
+            "XDG_STATE_HOME" => Some("state".into()),
+            "NVIM_APPNAME" => Some("test".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(custom, Path::new("state/test-data/vv-mcp/instances"));
+        let default = registry_dir(false, |key| {
+            Some(if key == "HOME" { "home" } else { "" }.into())
+        })
+        .unwrap();
+        assert_eq!(
+            default,
+            Path::new("home/.local/state/nvim/vv-mcp/instances")
+        );
+    }
 
     #[test]
     fn loads_and_sorts_valid_instances() {

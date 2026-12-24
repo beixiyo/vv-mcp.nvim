@@ -4,17 +4,7 @@ local Fix = require('vv-utils.lsp.fix')
 
 local M = {}
 
-local function loaded_buffer(path)
-  local target = vim.fn.resolve(vim.fs.normalize(path))
-  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    local name = vim.api.nvim_buf_get_name(bufnr)
-    if vim.api.nvim_buf_is_loaded(bufnr)
-        and name ~= ''
-        and vim.fn.resolve(vim.fs.normalize(name)) == target then
-      return bufnr
-    end
-  end
-end
+local loaded_buffer = require('vv-utils.fs').loaded_buffer
 
 local function delete_temporary_buffer(bufnr)
   if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then return end

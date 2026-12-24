@@ -26,7 +26,7 @@ local M = {}
 local function default_registry_dir()
   local env = vim.env.VV_MCP_REGISTRY
   if env and env ~= '' then return env end
-  return vim.fs.normalize(vim.fs.joinpath(vim.fn.stdpath('state'), 'vv-mcp', 'instances'))
+  return require('vv-utils.path').resolve(vim.fn.stdpath('state'), 'vv-mcp/instances')
 end
 
 ---@type VVMcpConfig

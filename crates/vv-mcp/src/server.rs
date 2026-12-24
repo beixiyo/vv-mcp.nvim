@@ -466,7 +466,7 @@ fn read_file(params: &EditorParams) -> Result<Value, String> {
     let mut result = serde_json::json!({
         "operation": "read_buffer",
         "source": "disk",
-        "path": path,
+        "path": uri::editor_path(&path),
         "modified": false,
         "filetype": "",
         "lineCount": line_count,

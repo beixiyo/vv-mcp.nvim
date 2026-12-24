@@ -1,4 +1,5 @@
 ---下载、校验并管理与插件版本匹配的 vv-mcp 预编译二进制
+local Path = require('vv-utils.path')
 local Fs = require('vv-utils.fs')
 local Download = require('vv-utils.download')
 local Version = require('vv-mcp.version')
@@ -28,7 +29,7 @@ local function read_binary(path)
 end
 
 local function default_install_dir()
-  return vim.fs.normalize(vim.fn.expand('~/.local/bin'))
+  return Path.norm(vim.fn.expand('~/.local/bin'))
 end
 
 local function executable_name()
@@ -103,7 +104,7 @@ end
 ---@return string path
 function M.path(config)
   if config.path and config.path ~= '' then return vim.fs.normalize(config.path) end
-  return vim.fs.joinpath(config.install_dir or default_install_dir(), executable_name())
+  return Path.join(config.install_dir or default_install_dir(), executable_name())
 end
 
 ---@param config VVMcpServerConfig
@@ -163,8 +164,8 @@ function M.install(config, opts, callback)
   if opts.on_start then opts.on_start({ version = Version.version, target = target }) end
 
   local token = next_install_token()
-  local temporary = vim.fs.joinpath(install_dir, '.' .. asset .. '.' .. token .. '.download')
-  local checksum_file = vim.fs.joinpath(
+  local temporary = Path.join(install_dir, '.' .. asset .. '.' .. token .. '.download')
+  local checksum_file = Path.join(
     install_dir,
     '.checksums.sha256.' .. token .. '.download'
   )

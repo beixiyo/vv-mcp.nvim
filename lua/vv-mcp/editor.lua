@@ -36,7 +36,7 @@ local function buffer_info(bufnr, current, visible)
   local name = vim.api.nvim_buf_get_name(bufnr)
   return {
     bufferId = bufnr,
-    path = name ~= '' and Normalize.wire_path(vim.fs.normalize(name)) or nil,
+    path = name ~= '' and Normalize.wire_path(name) or nil,
     current = bufnr == current,
     visible = visible[bufnr] == true,
     listed = vim.bo[bufnr].buflisted,
@@ -58,7 +58,7 @@ local function current_context()
   local info = buffer_info(bufnr, bufnr, { [bufnr] = true })
   info.cursor = { line = cursor[1], character = character_from_byte(cursor_line, cursor[2]) }
   info.mode = vim.api.nvim_get_mode().mode
-  info.cwd = Normalize.wire_path(vim.fs.normalize(vim.fn.getcwd()))
+  info.cwd = Normalize.wire_path(vim.fn.getcwd())
   info.windowId = window
   info.tabpageId = vim.api.nvim_get_current_tabpage()
   return { operation = 'current_context', context = info }
@@ -91,20 +91,8 @@ local function list_buffers(params)
   return { operation = 'list_buffers', buffers = buffers }
 end
 
-local function canonical_path(path)
-  return vim.fn.resolve(vim.fs.normalize(path))
-end
-
-local function loaded_buffer(path)
-  local target = canonical_path(path)
-  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    local name = vim.api.nvim_buf_get_name(bufnr)
-    if vim.api.nvim_buf_is_loaded(bufnr)
-        and name ~= '' and canonical_path(name) == target then
-      return bufnr
-    end
-  end
-end
+local Fs = require('vv-utils.fs')
+local loaded_buffer = Fs.loaded_buffer
 
 local function read_buffer(params)
   if type(params.uri) ~= 'string' or params.uri == '' then
@@ -139,7 +127,7 @@ local function read_buffer(params)
     operation = 'read_buffer',
     source = 'buffer',
     bufferId = bufnr,
-    path = Normalize.wire_path(canonical_path(path)),
+    path = Normalize.wire_path(Fs.realpath(path)),
     modified = vim.bo[bufnr].modified,
     filetype = vim.bo[bufnr].filetype,
     lineCount = line_count,
@@ -189,7 +177,7 @@ local function get_selection()
   return {
     operation = 'get_selection',
     bufferId = bufnr,
-    path = name ~= '' and Normalize.wire_path(vim.fs.normalize(name)) or nil,
+    path = name ~= '' and Normalize.wire_path(name) or nil,
     mode = mode == 'V' and 'line' or (mode == '\22' and 'block' or 'character'),
     range = {
       start = { line = start_line, character = start_character },

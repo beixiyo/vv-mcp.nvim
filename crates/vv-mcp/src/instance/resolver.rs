@@ -67,8 +67,13 @@ fn normalize_wire_path(input: &str) -> String {
     let native = native.map(|path| std::fs::canonicalize(&path).unwrap_or(path));
     let input = native
         .as_deref()
-        .and_then(|path| path.to_str())
-        .unwrap_or_else(|| input.strip_prefix("file://").unwrap_or(input));
+        .map(crate::uri::editor_path)
+        .unwrap_or_else(|| input.to_owned());
+    // 在非 Windows 上也能按 Windows 规则匹配注册记录中的 file:///c%3A/...
+    let input = input
+        .strip_prefix('/')
+        .filter(|rest| rest.as_bytes().get(1..3) == Some(b":/"))
+        .unwrap_or(&input);
     if looks_windows(input) {
         Utf8WindowsPath::new(input)
             .normalize()
@@ -80,11 +85,14 @@ fn normalize_wire_path(input: &str) -> String {
 }
 
 fn looks_windows(path: &str) -> bool {
-    path.as_bytes().get(1) == Some(&b':') || path.contains('\\') || path.starts_with("//")
+    path.as_bytes().get(1..3) == Some(b":/") || path.starts_with("//")
 }
 
 fn is_path_prefix(root: &str, target: &str) -> bool {
-    let case_insensitive = looks_windows(root) || looks_windows(target);
+    if root.is_empty() || looks_windows(root) != looks_windows(target) {
+        return false;
+    }
+    let case_insensitive = looks_windows(root);
     let (root, target) = if case_insensitive {
         (root.to_lowercase(), target.to_lowercase())
     } else {
@@ -94,7 +102,7 @@ fn is_path_prefix(root: &str, target: &str) -> bool {
     target == root
         || target
             .strip_prefix(&root)
-            .is_some_and(|rest| rest.starts_with('/'))
+            .is_some_and(|rest| root.ends_with('/') || rest.starts_with('/'))
 }
 
 #[cfg(test)]
@@ -143,6 +151,26 @@ mod tests {
                 .instance_id,
             "windows"
         );
+    }
+
+    #[test]
+    fn routes_roots_and_verbatim_windows_paths() {
+        for (root, target) in [
+            ("/", "/project/a"),
+            ("C:/", "file:///c%3A/src/a"),
+            (r"\\?\C:\Work", "c:/work/a"),
+            ("//NAS/Share", r"\\?\UNC\nas\share\dir\a"),
+        ] {
+            let instances = [fixture("match", root)];
+            assert!(
+                resolve_instance(&instances, None, Some(target)).is_ok(),
+                "{root}: {target}"
+            );
+        }
+        let unix = [fixture("unix", "/")];
+        assert!(resolve_instance(&unix, None, Some("//NAS/Share/file")).is_err());
+        let instances = [fixture("sibling", "C:/repo")];
+        assert!(resolve_instance(&instances, None, Some("C:/repo2/a")).is_err());
     }
 
     #[test]

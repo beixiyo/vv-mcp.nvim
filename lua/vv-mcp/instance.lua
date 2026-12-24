@@ -39,12 +39,12 @@ end
 
 ---@return VVMcpInstance
 function M.current()
-  local cwd = vim.fs.normalize(vim.fn.getcwd())
+  local cwd = Path.norm(vim.fn.getcwd())
   local detected_root = Path.find_root(cwd) or cwd
-  local root = vim.fs.normalize(vim.fn.fnamemodify(detected_root, ':p'))
+  local root = Path.resolve(cwd, detected_root)
   local pid = vim.fn.getpid()
   pinned_project_id = pinned_project_id
-      or (project_name(root) .. '-' .. vim.fn.sha256(root):sub(1, 8))
+      or (project_name(root) .. '-' .. vim.fn.sha256(Path.key(root)):sub(1, 8))
 
   return {
     instanceId = pinned_project_id .. ':' .. pid,

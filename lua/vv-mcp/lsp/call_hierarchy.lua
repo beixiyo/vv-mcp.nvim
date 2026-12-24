@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 ---管理调用层级节点，并查询一层调用者或被调用者
 local Normalize = require('vv-mcp.lsp.normalize')
 local Request = require('vv-mcp.lsp.request')
@@ -21,7 +22,7 @@ local function purge_expired()
 end
 
 local function node_origin(client, uri, lsp_config)
-  return PathOrigin.classify(client, vim.uri_to_fname(uri), lsp_config)
+  return PathOrigin.classify(client, Path.from_uri(uri), lsp_config)
 end
 
 local function store_node(client, item, lsp_config)

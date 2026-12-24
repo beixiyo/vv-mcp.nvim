@@ -2,6 +2,7 @@
 ---
 ---遵循 workspace/willRenameFiles → WorkspaceEdit → 文件移动 →
 ---workspace/didRenameFiles 的协议顺序，并在任一写入前生成无副作用预览
+local Path = require('vv-utils.path')
 local Fs = require('vv-utils.fs')
 local FileOperations = require('vv-utils.lsp.file_operations')
 local Instance = require('vv-mcp.instance')
@@ -26,24 +27,23 @@ end
 -- 纯字符串规范化，得到「逻辑路径」——对外 wire 协议与事务标识都用它，行为对用户稳定
 local function normalize_path(value)
   if type(value) ~= 'string' or value == '' then return nil end
-  local path = value:match('^file://') and vim.uri_to_fname(value) or value
-  local absolute = path:sub(1, 1) == '/' or path:match('^%a:[/\\]') ~= nil
-  if not absolute then return nil end
-  return vim.fs.normalize(path)
+  local path = Path.from_uri(value)
+  if not Path.is_absolute(path) then return nil end
+  return Path.norm(path)
 end
 
 -- 解析路径的真实位置：只规范化父目录（跟随中间 symlink），保留最终组件本身
 -- 与 rename(2) 语义一致——中间 symlink 跟随、最终组件不跟随（操作链接本身）
 -- 用于工作区边界判定与 buffer 身份比对，堵住经内部目录 symlink 越出 workspace 的绕过
 local function real_path(path)
-  return vim.fs.joinpath(Fs.realpath(vim.fs.dirname(path)), vim.fs.basename(path))
+  if Path.is_root(path) then return Path.norm(path) end
+  return Path.resolve(Fs.realpath(vim.fs.dirname(path)), vim.fs.basename(path))
 end
 
 local function is_inside(path, root)
   local real = real_path(path)
   -- root 自身可能就是 symlink，需完整解析（含最终组件），故用 Fs.realpath 而非 real_path
-  local base = Fs.realpath(root):gsub('/+$', '')
-  return real == base or real:sub(1, #base + 1) == base .. '/'
+  return Path.relative(Fs.realpath(root), real) ~= nil
 end
 
 local function shared_root(old_path, new_path)
@@ -90,7 +90,7 @@ local function resource_buffers(path)
         local normalized = normalize_path(name)
         if normalized then
           local real = real_path(normalized)
-          if real == prefix or real:sub(1, #prefix + 1) == prefix .. '/' then
+          if Path.relative(prefix, real) then
             buffers[#buffers + 1] = {
               bufnr = bufnr,
               path = real,
@@ -114,7 +114,7 @@ local function target_buffers(path)
   local buffers = resource_buffers(path)
   local prefix = real_path(path)
   for _, state in ipairs(buffers) do
-    if state.path ~= prefix or state.modified or not is_empty_buffer(state.bufnr) then
+    if Path.key(state.path) ~= Path.key(prefix) or state.modified or not is_empty_buffer(state.bufnr) then
       return nil
     end
   end
@@ -126,7 +126,7 @@ local function buffers_match(buffers)
     if not vim.api.nvim_buf_is_valid(state.bufnr) then return false end
     local normalized = normalize_path(vim.api.nvim_buf_get_name(state.bufnr))
     if not normalized
-        or real_path(normalized) ~= state.path
+        or Path.key(real_path(normalized)) ~= Path.key(state.path)
         or vim.api.nvim_buf_get_changedtick(state.bufnr) ~= state.changedtick
         or vim.bo[state.bufnr].modified ~= state.modified then
       return false
@@ -151,7 +151,10 @@ local function preview(params)
   end
   local old_stat = stat_snapshot(old_path)
   if not old_stat then return error_result('resource_not_found', 'Source resource does not exist') end
-  if vim.uv.fs_lstat(new_path) then return error_result('resource_target_exists', 'Target resource already exists') end
+  local case_only = Fs.is_case_only_rename(old_path, new_path)
+  if not case_only and vim.uv.fs_lstat(new_path) then
+    return error_result('resource_target_exists', 'Target resource already exists')
+  end
 
   local buffers = resource_buffers(old_path)
   for _, state in ipairs(buffers) do
@@ -159,7 +162,8 @@ local function preview(params)
       return error_result('resource_buffer_modified', 'Save modified buffers under the source path before preview')
     end
   end
-  local ghosts = target_buffers(new_path)
+  -- 仅大小写变化时，目标名命中的是来源 buffer，绝不能作为空占位 buffer 清除
+  local ghosts = case_only and {} or target_buffers(new_path)
   if not ghosts then
     return error_result(
       'resource_target_buffer_conflict',
@@ -184,6 +188,7 @@ local function preview(params)
     real_new = real_path(new_path),
     root = root,
     old_stat = old_stat,
+    case_only = case_only,
     buffers = buffers,
     target_ghosts = ghosts,
     clients = clients,
@@ -211,8 +216,8 @@ end
 local function sync_resource_buffers(transaction)
   -- buffer 名与后缀都以真实路径为准（见 resource_buffers），renamed 后指向真实新位置
   for _, state in ipairs(transaction.buffers) do
-    local suffix = state.path:sub(#transaction.real_old + 1)
-    local target = transaction.real_new .. suffix
+    local suffix = assert(Path.relative(transaction.real_old, state.path))
+    local target = Path.resolve(transaction.real_new, suffix)
     vim.api.nvim_buf_set_name(state.bufnr, target)
     pcall(vim.api.nvim_buf_call, state.bufnr, function()
       vim.cmd('silent! doautocmd BufFilePost')
@@ -221,7 +226,7 @@ local function sync_resource_buffers(transaction)
 end
 
 -- preview→apply（TTL 300 秒）窗口内，中间目录可能被换成越界 symlink：preview 存下的
--- real_old/real_new/root 已固化真实边界，apply 前后复检确保 old/new 的真实解析与所在 root 未变。
+-- real_old/real_new/root 已固化真实边界，apply 前后复检确保 old/new 的真实解析与所在 root 未变
 -- FS 未变时 real_path/shared_root 幂等，正常 apply 不会被误判（含目标父目录尚不存在的场景）
 local function boundary_intact(transaction)
   return real_path(transaction.old_path) == transaction.real_old
@@ -244,7 +249,8 @@ local function apply(params)
     return error_result('resource_rename_expired', 'Resource rename preview expired; request a new preview')
   end
   if not stat_matches(transaction.old_path, transaction.old_stat)
-      or vim.uv.fs_lstat(transaction.new_path)
+      or (transaction.case_only and not Fs.is_case_only_rename(transaction.old_path, transaction.new_path))
+      or (not transaction.case_only and vim.uv.fs_lstat(transaction.new_path))
       or not buffers_match(transaction.buffers)
       or not buffers_match(transaction.target_ghosts)
       or not boundary_intact(transaction) then
@@ -277,7 +283,7 @@ local function apply(params)
     pcall(vim.api.nvim_buf_delete, state.bufnr, { force = true })
   end
   sync_resource_buffers(transaction)
-  Fs.sync_buffers(transaction.old_path, transaction.new_path)
+  if not transaction.case_only then Fs.sync_buffers(transaction.old_path, transaction.new_path) end
   notify_did_rename(transaction)
   transactions[id] = nil
   return {
